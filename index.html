@@ -45,6 +45,15 @@
     footer { padding: 8px; }
   }
   select { min-height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; font-size: 12px; }
+  #canvas_stack:fullscreen { width: 100vw; height: 100vh; max-width: none; max-height: none; aspect-ratio: auto; background: #000; }
+  #canvas_stack:fullscreen canvas { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; }
+  body.dragging main { outline: 2px dashed var(--accent); outline-offset: -10px; }
+  @media (max-width: 820px) {
+    .control-grid { grid-template-columns: 1fr; }
+    .control-group input[type=range] { width: 70px; }
+    main { padding: 8px; }
+    .brand { flex-wrap: wrap; gap: 4px 12px; margin-bottom: 10px; }
+  }
 </style>
 </head>
 <body>
@@ -58,6 +67,8 @@
       <h2>Source</h2>
       <label class="file-control">Video <input id="video_file" type="file" accept="video/*"></label>
       <button id="toggle">Play / pause</button>
+      <button id="webcam">Webcam</button>
+      <button id="fullscreen">Fullscreen</button>
       <button id="style_toggle">Reference dots</button>
       <label class="check-control"><input id="include_code" type="checkbox" checked> Code in downloads</label>
     </section>
@@ -69,6 +80,7 @@
       <label>Color <input id="color" type="range" min="50" max="160" value="130"><span id="color_value">130%</span></label>
       <label>Depth <input id="depth" type="range" min="0" max="100" value="58"><span id="depth_value">58%</span></label>
       <label>Theme <select id="theme"><option value="0">Original colors</option><option value="1">Green terminal</option><option value="2">Amber</option><option value="3">Neon duotone</option><option value="4">Mono</option></select></label>
+      <label>Shape <select id="shape"><option value="0">Round dots</option><option value="1">Square pixels</option><option value="2">Diamonds</option></select></label>
     </section>
     <section class="control-group export-group" aria-label="Export">
       <h2>Export</h2>
@@ -80,7 +92,7 @@
   <div id="status" role="status" aria-live="polite">Choose a video to begin</div>
 </header>
 <main><div id="canvas_stack"><canvas id="screen" aria-label="ASCII character frame buffer"></canvas><canvas id="shader" aria-label="GPU shaded ASCII video"></canvas><canvas id="code_overlay" aria-label="Animated source code beneath the rendered video"></canvas></div></main>
-<footer>Reference mode keeps the full frame and appends scrolling code below, making the output taller.</footer>
+<footer>Reference mode keeps the full frame and appends scrolling code below, making the output taller. Drop a video anywhere · Space play/pause · F fullscreen · M mute.</footer>
 <video id="source" playsinline loop></video>
 <script>
 (() => {
@@ -188,6 +200,7 @@
       uniform vec2 resolution;
       uniform sampler2D source_video;
       uniform float theme;
+      uniform float shape;
       vec3 apply_theme(vec3 c,float b){
         if(theme<0.5) return c;
         if(theme<1.5) return vec3(0.24,1.0,0.36)*min(b*1.25,1.0);
@@ -215,7 +228,8 @@
           vec3 normal=normalize(vec3(-gx*20.0*depth_amount,-gy*20.0*depth_amount,1.0));
           float lighting=0.62+0.62*max(dot(normal,normalize(vec3(-0.45,-0.55,0.95))),0.0);
           float radius=dot_pitch*(0.09+0.357*pow(source_brightness,0.72));
-          float distance_to_dot=length(mod(gl_FragCoord.xy,vec2(dot_pitch))-vec2(dot_pitch*0.5));
+          vec2 off=mod(gl_FragCoord.xy,vec2(dot_pitch))-vec2(dot_pitch*0.5);
+          float distance_to_dot=shape<0.5?length(off):(shape<1.5?max(abs(off.x),abs(off.y)):(abs(off.x)+abs(off.y))*0.7071);
           float mask=1.0-smoothstep(radius-0.45,radius+0.35,distance_to_dot);
           vec3 ink=source*(1.12+0.55*depth_amount)*mix(1.0,lighting,depth_amount);
           float grain=fract(sin(dot(cell_pixel,vec2(12.9898,78.233)))*43758.5453)*0.025;
@@ -269,7 +283,7 @@
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
-      uniforms={ frame:gl.getUniformLocation(shader_program,'frame'), texel:gl.getUniformLocation(shader_program,'texel'), frame_texel:gl.getUniformLocation(shader_program,'frame_texel'), dot_pitch:gl.getUniformLocation(shader_program,'dot_pitch'), image_fraction:gl.getUniformLocation(shader_program,'image_fraction'), depth:gl.getUniformLocation(shader_program,'depth_amount'), color:gl.getUniformLocation(shader_program,'color_boost'), style:gl.getUniformLocation(shader_program,'style_mode'), resolution:gl.getUniformLocation(shader_program,'resolution'), source:gl.getUniformLocation(shader_program,'source_video'), theme:gl.getUniformLocation(shader_program,'theme') };
+      uniforms={ frame:gl.getUniformLocation(shader_program,'frame'), texel:gl.getUniformLocation(shader_program,'texel'), frame_texel:gl.getUniformLocation(shader_program,'frame_texel'), dot_pitch:gl.getUniformLocation(shader_program,'dot_pitch'), image_fraction:gl.getUniformLocation(shader_program,'image_fraction'), depth:gl.getUniformLocation(shader_program,'depth_amount'), color:gl.getUniformLocation(shader_program,'color_boost'), style:gl.getUniformLocation(shader_program,'style_mode'), resolution:gl.getUniformLocation(shader_program,'resolution'), source:gl.getUniformLocation(shader_program,'source_video'), theme:gl.getUniformLocation(shader_program,'theme'), shape:gl.getUniformLocation(shader_program,'shape') };
       shader_canvas.hidden=false;
     } catch (error) { shader_canvas.hidden=true; reference_style=false; code_overlay.hidden=true; status.textContent='Shader unavailable; showing ASCII mode'; }
   }
@@ -292,6 +306,7 @@
     gl.uniform2f(uniforms.frame_texel,1.0/screen.width,1.0/screen.height);
     gl.uniform1f(uniforms.dot_pitch,8.0*preview_scale*(280/Number(density.value)));
     gl.uniform1f(uniforms.theme,Number(theme_select.value));
+    gl.uniform1f(uniforms.shape,Number(document.querySelector('#shape').value));
     gl.uniform1f(uniforms.image_fraction,reference_image_fraction);
     gl.uniform1f(uniforms.depth,Number(depth.value)/100);
     gl.uniform1f(uniforms.color,Number(color.value)/100);
@@ -622,11 +637,47 @@
   });
   color.addEventListener('input', () => { last_frame = -1; });
   theme_select.addEventListener('change', () => { last_frame = -1; });
+  document.querySelector('#shape').addEventListener('change', () => { last_frame = -1; });
+
+  const stop_webcam = () => { if (video.srcObject) { video.srcObject.getTracks().forEach(t => t.stop()); video.srcObject = null; } };
+  document.querySelector('#webcam').addEventListener('click', async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 } }, audio: false });
+      stop_webcam();
+      if (active_url) { URL.revokeObjectURL(active_url); active_url = null; }
+      video.removeAttribute('src'); video.loop = false; video.muted = true;
+      video.srcObject = stream; source_filename = 'webcam';
+      await video.play();
+      document.querySelector('#toggle').textContent = 'Pause';
+      status.textContent = 'Webcam live';
+    } catch (error) { status.textContent = 'Webcam unavailable: ' + (error.message || 'permission denied'); }
+  });
+  const stack = document.querySelector('#canvas_stack');
+  const toggle_fullscreen = () => { if (document.fullscreenElement) document.exitFullscreen(); else if (stack.requestFullscreen) stack.requestFullscreen(); };
+  document.querySelector('#fullscreen').addEventListener('click', toggle_fullscreen);
+  ['dragenter', 'dragover'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); document.body.classList.add('dragging'); }));
+  ['dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); document.body.classList.remove('dragging'); }));
+  document.addEventListener('drop', e => {
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file || !file.type.startsWith('video/')) return;
+    const input = document.querySelector('#video_file');
+    input.files = e.dataTransfer.files;
+    input.dispatchEvent(new Event('change'));
+  });
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, select, button, textarea')) return;
+    if (e.key === ' ') { e.preventDefault(); document.querySelector('#toggle').click(); }
+    else if (e.key === 'f' || e.key === 'F') toggle_fullscreen();
+    else if (e.key === 'm' || e.key === 'M') document.querySelector('#audio_toggle').click();
+  });
+  if (!['localhost', '127.0.0.1', ''].includes(location.hostname)) record_button.hidden = true;
   document.querySelector('#video_file').addEventListener('change', event => {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
+    stop_webcam();
     if (active_url) URL.revokeObjectURL(active_url);
     active_url = URL.createObjectURL(file);
+    video.loop = true;
     video.src = active_url;
     video.muted = false;
     video.volume = Number(volume.value) / 100;
