@@ -823,13 +823,22 @@
         } catch (e) { audio = null; }
       }
       if (!audio) notes = ' · no audio';
-      const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H }, audio: audio ? { codec: 'aac', numberOfChannels: audio.channels, sampleRate: audio.buf.sampleRate } : undefined, fastStart: 'in-memory' });
-      let vcfg = null;
-      for (const codec of ['avc1.640033', 'avc1.640028', 'avc1.4d0028', 'avc1.42001f']) {
-        const c = { codec, width: W, height: H, bitrate, framerate: fps, avc: { format: 'avc' }, latencyMode: 'quality' };
-        if ((await VideoEncoder.isConfigSupported(c)).supported) { vcfg = c; break; }
+      let vcfg = null, vkind = 'avc';
+      const tries = [
+        ['avc', ['avc1.640034', 'avc1.640033', 'avc1.640032', 'avc1.640028', 'avc1.64001f', 'avc1.4d0028', 'avc1.4d001f', 'avc1.42001f', 'avc1.42e01f']],
+        ['vp9', ['vp09.00.40.08', 'vp09.00.10.08']],
+        ['av1', ['av01.0.08M.08', 'av01.0.04M.08']]
+      ];
+      outer: for (const [kind, codecs] of tries) for (const codec of codecs) for (const hw of [undefined, 'prefer-software', 'prefer-hardware']) for (const lat of ['quality', undefined]) {
+        const c = { codec, width: W, height: H, bitrate, framerate: fps };
+        if (kind === 'avc') c.avc = { format: 'avc' };
+        if (hw) c.hardwareAcceleration = hw;
+        if (lat) c.latencyMode = lat;
+        try { if ((await VideoEncoder.isConfigSupported(c)).supported) { vcfg = c; vkind = kind; break outer; } } catch (_) {}
       }
-      if (!vcfg) throw new Error('No H.264 encoder available in this browser');
+      if (!vcfg) throw new Error('This browser has no usable video encoder (tried H.264, VP9, AV1). Use Chrome or Edge on a computer, or Quick full-clip download.');
+      if (vkind !== 'avc') notes += ' · ' + vkind.toUpperCase() + ' video (no H.264 encoder here)';
+      const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: vkind, width: W, height: H }, audio: audio ? { codec: 'aac', numberOfChannels: audio.channels, sampleRate: audio.buf.sampleRate } : undefined, fastStart: 'in-memory' });
       encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { enc_error = e; } });
       encoder.configure(vcfg);
       if (audio) {
