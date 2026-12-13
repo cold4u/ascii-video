@@ -1,0 +1,628 @@
+<!doctype html>
+<!-- HTML, file: ascii_video.html, runtime: modern desktop browser, target: instagram-1797132484016.mp4 as live colored ASCII video -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASCII Video</title>
+<style>
+  :root { color-scheme: dark; --bg: #070a10; --panel: #111925; --panel-raised: #151f2d; --line: #263548; --text: #e8effa; --muted: #9aa9bc; --accent: #67d8e8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 50% 24%, #172133, var(--bg) 70%); color: var(--text); font: 14px/1.45 system-ui, sans-serif; display: grid; grid-template-rows: auto 1fr auto; }
+  header { padding: 16px clamp(12px, 2vw, 28px) 12px; border-bottom: 1px solid #ffffff18; background: #080c13d9; }
+  .brand { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 16px; letter-spacing: .11em; text-transform: uppercase; }
+  .brand span, footer { color: var(--muted); }
+  .control-grid { display: grid; grid-template-columns: 1.2fr 1.5fr 1fr; gap: 10px; }
+  .control-group { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px; border: 1px solid #ffffff12; border-radius: 10px; background: #0d131d; }
+  .control-group h2 { width: 100%; margin: 0 0 2px; color: #8294aa; font-size: 10px; letter-spacing: .13em; text-transform: uppercase; }
+  .control-group label { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; color: #c3cfde; font-size: 12px; }
+  .control-group input[type=range] { width: 86px; accent-color: var(--accent); }
+  .control-group input[type=file] { width: min(180px, 35vw); color: var(--muted); font-size: 11px; }
+  .control-group input[type=checkbox] { accent-color: var(--accent); }
+  button { min-height: 34px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; transition: border-color .15s, background .15s; }
+  button:hover:not(:disabled) { border-color: var(--accent); background: var(--panel-raised); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .55; cursor: wait; }
+  #status { display: block; min-height: 20px; margin-top: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  main { display: grid; place-items: center; min-height: 0; padding: 16px; overflow: auto; }
+  #canvas_stack { position: relative; width: fit-content; max-width: 96vw; max-height: 82vh; }
+  #screen, #shader { display: block; max-width: 96vw; max-height: 82vh; width: auto; height: auto; }
+  #shader { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #shader[hidden], #code_overlay[hidden] { display: none; }
+  #code_overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  footer { padding: 10px 16px; text-align: center; font-size: 11px; border-top: 1px solid #ffffff12; }
+  video { display: none; }
+  @media (max-width: 900px) { .control-grid { grid-template-columns: 1fr 1fr; } .export-group { grid-column: 1 / -1; } }
+  @media (max-width: 560px) {
+    header { padding: 10px; }
+    .brand { margin-bottom: 8px; }
+    .control-grid { grid-template-columns: 1fr; gap: 8px; }
+    .export-group { grid-column: auto; }
+    .control-group { gap: 6px; padding: 8px; }
+    .control-group input[type=range] { width: 72px; }
+    main { padding: 8px 4px; }
+    footer { padding: 8px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>ASCII Frame Lab</h1>
+    <span>Live video effects and export</span>
+  </div>
+  <div class="control-grid">
+    <section class="control-group" aria-label="Source and style">
+      <h2>Source</h2>
+      <label class="file-control">Video <input id="video_file" type="file" accept="video/*"></label>
+      <button id="toggle">Play / pause</button>
+      <button id="style_toggle">Reference dots</button>
+      <label class="check-control"><input id="include_code" type="checkbox" checked> Code in downloads</label>
+    </section>
+    <section class="control-group" aria-label="Appearance">
+      <h2>Appearance</h2>
+      <label>Volume <input id="volume" type="range" min="0" max="100" value="80"><span id="volume_value">80%</span></label>
+      <button id="audio_toggle">Mute audio</button>
+      <label>Detail <input id="density" type="range" min="120" max="360" value="280"><span id="density_value">280</span></label>
+      <label>Color <input id="color" type="range" min="50" max="160" value="130"><span id="color_value">130%</span></label>
+      <label>Depth <input id="depth" type="range" min="0" max="100" value="58"><span id="depth_value">58%</span></label>
+    </section>
+    <section class="control-group export-group" aria-label="Export">
+      <h2>Export</h2>
+      <button id="save" disabled>Save ASCII frame</button>
+      <button id="record" title="Requires the FFmpeg renderer to be running">Offline export</button>
+      <button id="quick_record">Quick full-clip download</button>
+    </section>
+  </div>
+  <div id="status" role="status" aria-live="polite">Choose a video to begin</div>
+</header>
+<main><div id="canvas_stack"><canvas id="screen" aria-label="ASCII character frame buffer"></canvas><canvas id="shader" aria-label="GPU shaded ASCII video"></canvas><canvas id="code_overlay" aria-label="Animated source code beneath the rendered video"></canvas></div></main>
+<footer>Reference mode keeps the full frame and appends scrolling code below, making the output taller.</footer>
+<video id="source" playsinline loop></video>
+<script>
+(() => {
+  const video = document.querySelector('#source');
+  const screen = document.querySelector('#screen');
+  const ctx = screen.getContext('2d');
+  const shader_canvas = document.querySelector('#shader');
+  const code_overlay = document.querySelector('#code_overlay');
+  const code_ctx = code_overlay.getContext('2d');
+  const source_canvas = document.createElement('canvas');
+  const source_ctx = source_canvas.getContext('2d', { alpha: false });
+  const cpu_cores = navigator.hardwareConcurrency || 4;
+  const device_memory = navigator.deviceMemory || 4;
+  const low_power_device = cpu_cores <= 4 || device_memory <= 4;
+  const preview_scale = low_power_device ? 0.5 : 0.7;
+  const source_detail_scale = low_power_device ? 0.75 : 1.0;
+  const gl = shader_canvas.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false });
+  const depth = document.querySelector('#depth');
+  const include_code = document.querySelector('#include_code');
+  const volume = document.querySelector('#volume');
+  let active_url = null, source_filename = 'video';
+  let shader_program = null, texture = null, video_texture = null, uniforms = null;
+  let reference_style = true, reference_image_fraction = 1 / 1.3, offline_exporting = false;
+  const record_canvas = document.createElement('canvas');
+  const record_ctx = record_canvas.getContext('2d');
+  let quick_recorder = null, quick_stream = null, quick_chunks = [];
+  const quick_button = document.querySelector('#quick_record');
+  const record_button = document.querySelector('#record');
+  const sample = document.createElement('canvas');
+  const sample_ctx = sample.getContext('2d', { willReadFrequently: true });
+  const density = document.querySelector('#density');
+  const color = document.querySelector('#color');
+  const status = document.querySelector('#status');
+  const glyph_candidates = " .'`^\",:;Il!i~+_-?][}{1)(|\\/*tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+  let chars = glyph_candidates, cols = 280, rows = 94, ascii_cols = 280, ascii_rows = 94, last_frame = -1, saved_text = '';
+
+  function setup_grid() {
+    cols = Number(density.value);
+    const source_aspect = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+    rows = Math.max(1, Math.round(cols * 0.6 / source_aspect));
+    ascii_cols = (cpu_cores <= 4 || device_memory <= 4) ? Math.min(cols, 160) : cols;
+    ascii_rows = Math.max(1, Math.round(ascii_cols * 0.6 / source_aspect));
+    const output_width = video.videoWidth || cols * 6;
+    const source_height = video.videoHeight || rows * 10;
+    let code_height = Math.max(240, Math.round(source_height * 0.30));
+    if ((source_height + code_height) % 2) code_height += 1;
+    reference_image_fraction = source_height / (source_height + code_height);
+    screen.width = output_width;
+    screen.height = source_height + (reference_style ? code_height : 0);
+    shader_canvas.width = Math.max(1, Math.round(screen.width * preview_scale));
+    shader_canvas.height = Math.max(1, Math.round(screen.height * preview_scale));
+    source_canvas.width = Math.max(1, Math.round(output_width * source_detail_scale));
+    source_canvas.height = Math.max(1, Math.round(source_height * source_detail_scale));
+    code_overlay.width = shader_canvas.width;
+    code_overlay.height = shader_canvas.height;
+    record_canvas.width = screen.width;
+    record_canvas.height = screen.height;
+    sample.width = ascii_cols;
+    sample.height = ascii_rows;
+    ctx.font = (screen.height / ascii_rows) + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    calibrate_glyphs();
+    document.querySelector('#density_value').textContent = cols;
+    if (video.videoWidth && video.videoHeight) {
+      document.querySelector('#canvas_stack').style.aspectRatio = screen.width + ' / ' + screen.height;
+    }
+    last_frame = -1;
+  }
+
+  function calibrate_glyphs() {
+    const probe = document.createElement('canvas');
+    probe.width = Math.max(16, Math.ceil(screen.width / ascii_cols * 2));
+    probe.height = Math.max(16, Math.ceil(screen.height / ascii_rows * 1.6));
+    const probe_ctx = probe.getContext('2d', { willReadFrequently: true });
+    probe_ctx.font = ctx.font;
+    probe_ctx.textBaseline = 'top';
+    chars = [...glyph_candidates].map((ch, order) => {
+      probe_ctx.clearRect(0, 0, probe.width, probe.height);
+      probe_ctx.fillStyle = '#fff';
+      probe_ctx.fillText(ch, 0, 0);
+      const alpha = probe_ctx.getImageData(0, 0, probe.width, probe.height).data;
+      let ink = 0;
+      for (let i = 3; i < alpha.length; i += 4) ink += alpha[i];
+      return { ch, ink, order };
+    }).sort((a, b) => a.ink - b.ink || a.order - b.order).map(item => item.ch).join('');
+  }
+
+  function init_shader() {
+    if (!gl) { shader_canvas.hidden = true; reference_style = false; code_overlay.hidden = true; return; }
+    const vertex_source = `attribute vec2 position; varying vec2 uv; void main(){ uv=position*0.5+0.5; gl_Position=vec4(position,0.0,1.0); }`;
+    const fragment_source = `
+      precision mediump float;
+      varying vec2 uv;
+      uniform sampler2D frame;
+      uniform vec2 texel;
+      uniform vec2 frame_texel;
+      uniform float dot_pitch;
+      uniform float image_fraction;
+      uniform float depth_amount;
+      uniform float color_boost;
+      uniform float style_mode;
+      uniform vec2 resolution;
+      uniform sampler2D source_video;
+      float lum(vec2 p){ vec3 c=texture2D(frame,p).rgb; return dot(c,vec3(0.2126,0.7152,0.0722)); }
+      float source_lum(vec2 p){ vec3 c=texture2D(source_video,p).rgb; return dot(c,vec3(0.2126,0.7152,0.0722)); }
+      void main(){
+        if(style_mode>0.5){
+          float code_fraction=1.0-image_fraction;
+          if(uv.y<code_fraction){ gl_FragColor=vec4(0.012,0.021,0.016,1.0); return; }
+          vec2 cell_pixel=floor(gl_FragCoord.xy/dot_pitch)*dot_pitch+dot_pitch*0.5;
+          vec2 dot_uv=cell_pixel/resolution;
+          dot_uv.y=(dot_uv.y-code_fraction)/image_fraction;
+          dot_uv=clamp(dot_uv,vec2(0.001),vec2(0.999));
+          vec3 source=texture2D(source_video,dot_uv).rgb;
+          float source_brightness=source_lum(dot_uv);
+          source=mix(vec3(source_brightness),source,color_boost);
+          float gx=source_lum(dot_uv+vec2(texel.x*4.0,0.0))-source_lum(dot_uv-vec2(texel.x*4.0,0.0));
+          float gy=source_lum(dot_uv+vec2(0.0,texel.y*4.0))-source_lum(dot_uv-vec2(0.0,texel.y*4.0));
+          vec3 normal=normalize(vec3(-gx*20.0*depth_amount,-gy*20.0*depth_amount,1.0));
+          float lighting=0.62+0.62*max(dot(normal,normalize(vec3(-0.45,-0.55,0.95))),0.0);
+          float radius=dot_pitch*(0.09+0.357*pow(source_brightness,0.72));
+          float distance_to_dot=length(mod(gl_FragCoord.xy,vec2(dot_pitch))-vec2(dot_pitch*0.5));
+          float mask=1.0-smoothstep(radius-0.45,radius+0.35,distance_to_dot);
+          vec3 ink=source*(1.12+0.55*depth_amount)*mix(1.0,lighting,depth_amount);
+          float grain=fract(sin(dot(cell_pixel,vec2(12.9898,78.233)))*43758.5453)*0.025;
+          vec3 paper=vec3(0.012,0.020,0.015)+grain;
+          float highlight=pow(max((source_brightness-0.10)/0.90,0.0),1.55);
+          float halo=highlight*exp(-max(distance_to_dot-radius,0.0)*(3.84/dot_pitch))*(0.34+0.20*depth_amount);
+          vec3 bloom=source*halo+vec3(0.004,0.012,0.006)*halo;
+          vec3 result=paper+bloom+(clamp(ink,0.0,1.0)-paper)*mask;
+          gl_FragColor=vec4(clamp(result,0.0,1.0),1.0);
+          return;
+        }
+        vec3 color=texture2D(frame,uv).rgb;
+        float gx=lum(uv+vec2(frame_texel.x,0.0))-lum(uv-vec2(frame_texel.x,0.0));
+        float gy=lum(uv+vec2(0.0,frame_texel.y))-lum(uv-vec2(0.0,frame_texel.y));
+        float edge=length(vec2(gx,gy));
+        vec3 normal=normalize(vec3(-gx*22.0*depth_amount,-gy*22.0*depth_amount,1.0));
+        vec3 light=normalize(vec3(-0.48,-0.58,0.92));
+        float diffuse=max(dot(normal,light),0.0);
+        float relief=mix(1.0,0.62+0.52*diffuse,depth_amount);
+        float occlusion=1.0-smoothstep(0.025,0.24,edge)*0.13*depth_amount;
+        float vignette=1.0-0.12*smoothstep(0.35,0.82,length((uv-0.5)*vec2(1.0,0.82)));
+        color*=relief*occlusion*vignette;
+        color=(color-0.5)*1.07+0.5;
+        color+=vec3(0.008,0.012,0.022);
+        gl_FragColor=vec4(clamp(color,0.0,1.0),1.0);
+      }`;
+    function compile(type, source) {
+      const shader=gl.createShader(type); gl.shaderSource(shader,source); gl.compileShader(shader);
+      if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      return shader;
+    }
+    try {
+      shader_program=gl.createProgram();
+      gl.attachShader(shader_program,compile(gl.VERTEX_SHADER,vertex_source));
+      gl.attachShader(shader_program,compile(gl.FRAGMENT_SHADER,fragment_source));
+      gl.linkProgram(shader_program);
+      if(!gl.getProgramParameter(shader_program,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(shader_program));
+      gl.useProgram(shader_program);
+      const buffer=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+      const position=gl.getAttribLocation(shader_program,'position');
+      gl.enableVertexAttribArray(position); gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0);
+      texture=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      video_texture=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,video_texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+      uniforms={ frame:gl.getUniformLocation(shader_program,'frame'), texel:gl.getUniformLocation(shader_program,'texel'), frame_texel:gl.getUniformLocation(shader_program,'frame_texel'), dot_pitch:gl.getUniformLocation(shader_program,'dot_pitch'), image_fraction:gl.getUniformLocation(shader_program,'image_fraction'), depth:gl.getUniformLocation(shader_program,'depth_amount'), color:gl.getUniformLocation(shader_program,'color_boost'), style:gl.getUniformLocation(shader_program,'style_mode'), resolution:gl.getUniformLocation(shader_program,'resolution'), source:gl.getUniformLocation(shader_program,'source_video') };
+      shader_canvas.hidden=false;
+    } catch (error) { shader_canvas.hidden=true; reference_style=false; code_overlay.hidden=true; status.textContent='Shader unavailable; showing ASCII mode'; }
+  }
+
+  function apply_shader() {
+    if(!gl || !shader_program) return;
+    gl.viewport(0,0,shader_canvas.width,shader_canvas.height);
+    gl.useProgram(shader_program);
+    if (!reference_style) {
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,screen);
+      gl.uniform1i(uniforms.frame,0);
+    }
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,video_texture);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source_canvas);
+    gl.uniform1i(uniforms.source,1);
+    gl.uniform1f(uniforms.style,reference_style ? 1.0 : 0.0);
+    gl.uniform2f(uniforms.resolution,shader_canvas.width,shader_canvas.height);
+    gl.uniform2f(uniforms.texel,1.0/source_canvas.width,1.0/source_canvas.height);
+    gl.uniform2f(uniforms.frame_texel,1.0/screen.width,1.0/screen.height);
+    gl.uniform1f(uniforms.dot_pitch,8.0*preview_scale);
+    gl.uniform1f(uniforms.image_fraction,reference_image_fraction);
+    gl.uniform1f(uniforms.depth,Number(depth.value)/100);
+    gl.uniform1f(uniforms.color,Number(color.value)/100);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    document.querySelector('#depth_value').textContent=`${depth.value}%`;
+  }
+
+
+
+  const source_code_lines = [
+    '# decode one frame from the source video',
+    'frame = decode(video, timestamp)',
+    'grid = sample_pixels(frame, columns, rows)',
+    'luma = dot(grid.rgb, luminance_weights)',
+    'radius = base_radius + detail * sqrt(luma)',
+    'dots = quantize_color(grid, palette)',
+    'normal = estimate_relief(luma, neighbors)',
+    'shade = apply_directional_light(dots, normal)',
+    '# bloom bright pixels into the surrounding field',
+    'highlights = threshold(shade, cutoff=0.62)',
+    'glow = gaussian_blur(highlights, radius=8)',
+    'output = shade + glow * glow_strength',
+    'for sparkle in detected_highlights:',
+    '    output.add_glint(sparkle, phase=timestamp)',
+    'output.vignette(amount=0.12)',
+    'return output.clamp(0.0, 1.0)',
+    '',
+    'def render_frame(video, timestamp):',
+    '    preserve_aspect(video.width, video.height)',
+    '    return shade_with_shader(video, timestamp)',
+    '# audio remains synchronized with the source clock',
+    'audio.seek(timestamp)',
+    'canvas.present(output)',
+    'recorder.write_video_frame(canvas)',
+    'recorder.write_audio(audio.current_frame)',
+    'if timestamp >= video.duration:',
+    '    recorder.finalize()',
+    '    download(recorder.output)',
+    '',
+    'while video.is_playing:',
+    '    timestamp = video.current_time',
+    '    output = render_frame(video, timestamp)',
+    '    audio.mix(volume, muted)',
+    '    request_next_frame()'
+  ];
+
+  function draw_code_panel(target, width, height, timestamp) {
+    const panel_top = height * reference_image_fraction;
+    const row_height = Math.max(15, (height - panel_top) * 0.075);
+    const font_size = Math.max(8, width * 0.016);
+    target.save();
+    target.beginPath();
+    target.rect(0, panel_top, width, height - panel_top);
+    target.clip();
+    target.fillStyle = '#050d09';
+    target.fillRect(0, panel_top, width, height - panel_top);
+    target.font = font_size + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    target.textBaseline = 'middle';
+    target.textAlign = 'left';
+    const exact_line = timestamp * 14;
+    const first_index = Math.floor(exact_line);
+    const fractional = exact_line - first_index;
+    const visible_rows = Math.ceil((height - panel_top) / row_height) + 2;
+    for (let row = 0; row < visible_rows; row++) {
+      const y = panel_top + row * row_height - fractional * row_height;
+      if (y < panel_top - row_height || y > height + row_height) continue;
+      const source_index = ((first_index + row) % source_code_lines.length + source_code_lines.length) % source_code_lines.length;
+      const line_number = 420 + first_index + row;
+      if (row === 5) {
+        target.fillStyle = '#13231a';
+        target.fillRect(0, y - row_height * 0.5, width, row_height);
+      }
+      target.fillStyle = '#52645b';
+      target.fillText(String(line_number), width * 0.018, y);
+      const code = source_code_lines[source_index];
+      if (code.startsWith('#')) target.fillStyle = '#788c7f';
+      else if (/^(def |for |if |return |while )/.test(code.trim())) target.fillStyle = '#f2ae70';
+      else if (code.includes('=') || code.includes('(')) target.fillStyle = '#c4d0c5';
+      else target.fillStyle = '#97ab9a';
+      target.fillText(code, width * 0.115, y, width * 0.87);
+    }
+    target.restore();
+  }
+
+  function update_code_overlay() {
+    code_ctx.clearRect(0, 0, code_overlay.width, code_overlay.height);
+    if (reference_style) draw_code_panel(code_ctx, code_overlay.width, code_overlay.height, video.currentTime);
+  }
+
+
+  function update_live_record_frame() {
+    const preview = (gl && shader_program && !shader_canvas.hidden) ? shader_canvas : screen;
+    if (reference_style && !include_code.checked) {
+      const image_preview_height = Math.max(1, Math.round(video.videoHeight * preview_scale));
+      record_ctx.drawImage(preview, 0, 0, preview.width, image_preview_height, 0, 0, record_canvas.width, record_canvas.height);
+    } else {
+      record_ctx.drawImage(preview, 0, 0, record_canvas.width, record_canvas.height);
+      if (reference_style && include_code.checked) draw_code_panel(record_ctx, record_canvas.width, record_canvas.height, video.currentTime);
+    }
+  }
+
+
+  async function start_quick_export() {
+    if (!video.src || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      status.textContent = 'Choose a video before downloading';
+      return;
+    }
+    if (!record_canvas.captureStream || !window.MediaRecorder || !video.captureStream) {
+      status.textContent = 'This browser cannot capture the preview';
+      return;
+    }
+    const was_looping = video.loop;
+    const controls = document.querySelectorAll('#video_file, #toggle, #style_toggle, #include_code, #audio_toggle, #volume, #density, #color, #depth, #save, #record');
+    try {
+      await video.play();
+      video.pause();
+      video.loop = false;
+      if (video.currentTime > 0.02) {
+        await new Promise(resolve => {
+          video.addEventListener('seeked', resolve, { once: true });
+          video.currentTime = 0;
+        });
+      } else {
+        video.currentTime = 0;
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+      record_canvas.width = screen.width;
+      record_canvas.height = reference_style && !include_code.checked ? video.videoHeight : screen.height;
+      last_frame = -1;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      update_live_record_frame();
+      const source_stream = video.captureStream();
+      const canvas_stream = record_canvas.captureStream(30);
+      quick_stream = new MediaStream([...canvas_stream.getVideoTracks(), ...source_stream.getAudioTracks()]);
+      const formats = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+      const mime_type = formats.find(type => MediaRecorder.isTypeSupported(type)) || '';
+      const options = { videoBitsPerSecond: 12000000, audioBitsPerSecond: 192000 };
+      if (mime_type) options.mimeType = mime_type;
+      quick_recorder = new MediaRecorder(quick_stream, options);
+      quick_chunks = [];
+      quick_recorder.addEventListener('dataavailable', event => {
+        if (event.data && event.data.size) quick_chunks.push(event.data);
+      });
+      quick_recorder.addEventListener('stop', () => {
+        const type = quick_recorder.mimeType || mime_type || 'video/webm';
+        const blob = new Blob(quick_chunks, { type });
+        const extension = type.includes('mp4') ? 'mp4' : 'webm';
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = source_filename.replace(/\.[^.]+$/, '') + '-quick-preview.' + extension;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        if (quick_stream) quick_stream.getTracks().forEach(track => track.stop());
+        video.loop = was_looping;
+        video.pause();
+        document.querySelector('#toggle').textContent = 'Play';
+        controls.forEach(control => { control.disabled = false; });
+        quick_button.disabled = false;
+        quick_button.textContent = 'Quick full-clip download';
+        status.textContent = 'Full preview downloaded · ' + extension.toUpperCase() + ' · ' + (blob.size / 1048576).toFixed(1) + ' MB';
+      });
+      quick_button.disabled = true;
+      quick_button.textContent = 'Exporting to end…';
+      controls.forEach(control => { control.disabled = true; });
+      video.addEventListener('ended', () => {
+        if (quick_recorder && quick_recorder.state === 'recording') quick_recorder.stop();
+      }, { once: true });
+      quick_recorder.start(1000);
+      await video.play();
+      document.querySelector('#toggle').textContent = 'Pause';
+      status.textContent = 'Rendering preview from start to end with audio…';
+    } catch (error) {
+      if (quick_recorder && quick_recorder.state === 'recording') quick_recorder.stop();
+      else {
+        if (quick_stream) quick_stream.getTracks().forEach(track => track.stop());
+        video.loop = was_looping;
+        controls.forEach(control => { control.disabled = false; });
+        quick_button.disabled = false;
+        quick_button.textContent = 'Quick full-clip download';
+        status.textContent = 'Could not export preview: ' + (error.message || 'unsupported media format');
+      }
+    }
+  }
+
+  async function export_video() {
+    const file = document.querySelector('#video_file').files[0];
+    if (!file) {
+      status.textContent = 'Choose a video before exporting';
+      return;
+    }
+    let endpoint;
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      endpoint = new URL('/export', location.href).href;
+    } else {
+      endpoint = prompt('Open the page from render_server.py, or enter its address:', 'http://127.0.0.1:8765/export');
+      if (!endpoint) return;
+      endpoint = endpoint.replace(/\/$/, '') + (endpoint.endsWith('/export') ? '' : '/export');
+    }
+    const controls = document.querySelectorAll('#video_file, #toggle, #style_toggle, #include_code, #audio_toggle, #volume, #density, #color, #depth, #save, #quick_record');
+    controls.forEach(control => { control.disabled = true; });
+    record_button.disabled = true;
+    record_button.textContent = 'Rendering every frame…';
+    offline_exporting = true;
+    quick_button.disabled = true;
+    status.textContent = 'Uploading source; rendering every frame offline…';
+    const form = new FormData();
+    form.append('video', file, file.name);
+    form.append('style', reference_style ? 'reference' : 'ascii');
+    form.append('color', String(Number(color.value) / 100));
+    form.append('depth', String(Number(depth.value) / 100));
+    form.append('detail', String(Number(density.value)));
+    form.append('include_code', String(include_code.checked));
+    try {
+      const response = await fetch(endpoint, { method: 'POST', body: form });
+      if (!response.ok) {
+        let message = 'Frame export failed';
+        try {
+          const detail = await response.json();
+          if (detail.error) message = detail.error;
+        } catch (_) {}
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('The renderer returned an empty video');
+      const dimensions = response.headers.get('X-Output-Dimensions') || '';
+      const frame_count = response.headers.get('X-Rendered-Frames') || '';
+      const render_seconds = response.headers.get('X-Render-Seconds') || '';
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = source_filename.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-') + '-ascii-output.mp4';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      status.textContent = 'Downloaded frame-rendered MP4 · ' + dimensions + ' · ' + frame_count + ' frames · ' + render_seconds + 's render';
+    } catch (error) {
+      status.textContent = error.message + '. Start render_server.py and open this page from that server.';
+    } finally {
+      offline_exporting = false;
+      controls.forEach(control => { control.disabled = false; });
+      record_button.disabled = false;
+      quick_button.disabled = false;
+      record_button.textContent = 'Offline export';
+    }
+  }
+
+  function render_ascii_frame() {
+    sample_ctx.drawImage(video, 0, 0, ascii_cols, ascii_rows);
+    const pixels = sample_ctx.getImageData(0, 0, ascii_cols, ascii_rows).data;
+    const color_amount = Number(color.value) / 100;
+    ctx.fillStyle = '#03050a';
+    ctx.fillRect(0, 0, screen.width, screen.height);
+    const lines = [];
+    for (let y = 0; y < ascii_rows; y++) {
+      let line = '';
+      for (let x = 0; x < ascii_cols; x++) {
+        const i = (y * ascii_cols + x) * 4;
+        const r0 = pixels[i], g0 = pixels[i + 1], b0 = pixels[i + 2];
+        const raw_lum = (0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0) / 255;
+        const lum = Math.max(0, Math.min(1, (raw_lum - 0.5) * 1.25 + 0.5));
+        const ch = chars[Math.min(chars.length - 1, Math.floor(lum * (chars.length - 1)))];
+        line += ch;
+        const gray = Math.round(raw_lum * 255);
+        const r = Math.round(gray + (r0 - gray) * color_amount);
+        const g = Math.round(gray + (g0 - gray) * color_amount);
+        const b = Math.round(gray + (b0 - gray) * color_amount);
+        ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+        ctx.fillText(ch, x * (screen.width / ascii_cols), y * (screen.height / ascii_rows));
+      }
+      lines.push(line);
+    }
+    saved_text = lines.join('\n');
+  }
+
+  function draw() {
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime !== last_frame) {
+      last_frame = video.currentTime;
+      source_ctx.drawImage(video, 0, 0, source_canvas.width, source_canvas.height);
+      document.querySelector('#color_value').textContent = String(color.value) + '%';
+      if (!reference_style) render_ascii_frame();
+      apply_shader();
+      update_code_overlay();
+      if (quick_recorder && quick_recorder.state === 'recording') update_live_record_frame();
+      if (!offline_exporting) status.textContent = video.currentTime.toFixed(1) + 's / ' + (video.duration || 0).toFixed(1) + 's';
+    }
+    requestAnimationFrame(draw);
+  }
+
+  density.addEventListener('input', setup_grid);
+  volume.addEventListener('input', () => {
+    video.volume = Number(volume.value) / 100;
+    document.querySelector('#volume_value').textContent = `${volume.value}%`;
+  });
+  document.querySelector('#audio_toggle').addEventListener('click', event => {
+    video.muted = !video.muted;
+    event.currentTarget.textContent = video.muted ? 'Unmute audio' : 'Mute audio';
+  });
+  depth.addEventListener('input', () => { last_frame = -1; document.querySelector('#depth_value').textContent = `${depth.value}%`; });
+  document.querySelector('#style_toggle').addEventListener('click', event => {
+    reference_style = !reference_style;
+    code_overlay.hidden = !reference_style;
+    setup_grid();
+    event.currentTarget.textContent = reference_style ? 'Reference dots' : 'ASCII text';
+    document.querySelector('#save').disabled = reference_style || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+    last_frame = -1;
+  });
+  color.addEventListener('input', () => { last_frame = -1; });
+  document.querySelector('#video_file').addEventListener('change', event => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    if (active_url) URL.revokeObjectURL(active_url);
+    active_url = URL.createObjectURL(file);
+    video.src = active_url;
+    video.muted = false;
+    video.volume = Number(volume.value) / 100;
+    video.load();
+    source_filename = file.name;
+    status.textContent = `Loading ${file.name}…`;
+  });
+  document.querySelector('#toggle').addEventListener('click', async event => {
+    if (video.paused) { await video.play(); event.currentTarget.textContent = 'Pause'; }
+    else { video.pause(); event.currentTarget.textContent = 'Play'; }
+  });
+  record_button.addEventListener('click', export_video);
+  quick_button.addEventListener('click', start_quick_export);
+  document.querySelector('#save').addEventListener('click', () => {
+    const blob = new Blob([saved_text || 'Frame not ready yet.'], { type: 'text/plain;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `ascii-frame-${video.currentTime.toFixed(1)}s.txt`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
+  video.addEventListener('loadedmetadata', () => { setup_grid(); status.textContent = `${video.videoWidth} × ${video.videoHeight}`; });
+  video.addEventListener('loadeddata', () => {
+    status.textContent = `${video.videoWidth} × ${video.videoHeight} · ready`;
+    document.querySelector('#save').disabled = reference_style;
+    video.play().then(() => { document.querySelector('#toggle').textContent = 'Pause'; }).catch(() => { status.textContent = 'Press Play for video and audio'; });
+  });
+  video.addEventListener('error', () => { status.textContent = 'Choose the MP4 with Video file'; });
+  status.textContent = 'Choose a video to begin';
+  init_shader();
+  setup_grid();
+  document.querySelector('#style_toggle').textContent = reference_style ? 'Reference dots' : 'ASCII text';
+  draw();
+})();
+</script>
+</body>
+</html>
