@@ -69,6 +69,7 @@
       <button id="toggle">Play / pause</button>
       <button id="webcam">Webcam</button>
       <button id="fullscreen">Fullscreen</button>
+      <button id="gpu_toggle">GPU ASCII</button>
       <button id="style_toggle">Reference dots</button>
       <label class="check-control"><input id="include_code" type="checkbox" checked> Code in downloads</label>
     </section>
@@ -81,6 +82,8 @@
       <label>Depth <input id="depth" type="range" min="0" max="100" value="58"><span id="depth_value">58%</span></label>
       <label>Theme <select id="theme"><option value="0">Original colors</option><option value="1">Green terminal</option><option value="2">Amber</option><option value="3">Neon duotone</option><option value="4">Mono</option></select></label>
       <label>Shape <select id="shape"><option value="0">Round dots</option><option value="1">Square pixels</option><option value="2">Diamonds</option></select></label>
+      <label>Edges <input id="edges" type="range" min="0" max="100" value="70"></label>
+      <label>Dither <input id="dither" type="range" min="0" max="100" value="35"></label>
     </section>
     <section class="control-group export-group" aria-label="Export">
       <h2>Export</h2>
@@ -107,7 +110,7 @@
   const cpu_cores = navigator.hardwareConcurrency || 4;
   const device_memory = navigator.deviceMemory || 4;
   const low_power_device = cpu_cores <= 4 || device_memory <= 4;
-  let preview_scale = 1, preview_cap = low_power_device ? 720 : 1280, ascii_cap = low_power_device ? 160 : 360, frame_cost = 0, slow_frames = 0;
+  let preview_scale = 1, preview_cap = low_power_device ? 720 : 1280, ascii_cap = low_power_device ? 160 : 360, frame_cost = 0, slow_frames = 0, gpu_ascii = false, atlas_tex = null;
   const source_detail_scale = low_power_device ? 0.75 : 1.0;
   const gl = shader_canvas.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false });
   const depth = document.querySelector('#depth');
@@ -158,6 +161,7 @@
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
     calibrate_glyphs();
+    if (gpu_ascii) build_atlas();
     document.querySelector('#density_value').textContent = cols;
     if (video.videoWidth && video.videoHeight) {
       document.querySelector('#canvas_stack').style.aspectRatio = screen.width + ' / ' + screen.height;
@@ -187,7 +191,11 @@
     if (!gl) { shader_canvas.hidden = true; reference_style = false; code_overlay.hidden = true; return; }
     const vertex_source = `attribute vec2 position; varying vec2 uv; void main(){ uv=position*0.5+0.5; gl_Position=vec4(position,0.0,1.0); }`;
     const fragment_source = `
+      #ifdef GL_FRAGMENT_PRECISION_HIGH
+      precision highp float;
+      #else
       precision mediump float;
+      #endif
       varying vec2 uv;
       uniform sampler2D frame;
       uniform vec2 texel;
@@ -201,6 +209,11 @@
       uniform sampler2D source_video;
       uniform float theme;
       uniform float shape;
+      uniform sampler2D atlas;
+      uniform float glyph_count, edge_amount, dither_amount;
+      uniform vec2 cell;
+      float b2(vec2 a){ a=floor(a); return fract(a.x*0.5+a.y*a.y*0.75); }
+      float b4(vec2 a){ return b2(a*0.5)*0.25+b2(a); }
       vec3 apply_theme(vec3 c,float b){
         if(theme<0.5) return c;
         if(theme<1.5) return vec3(0.24,1.0,0.36)*min(b*1.25,1.0);
@@ -211,6 +224,36 @@
       float lum(vec2 p){ vec3 c=texture2D(frame,p).rgb; return dot(c,vec3(0.2126,0.7152,0.0722)); }
       float source_lum(vec2 p){ vec3 c=texture2D(source_video,p).rgb; return dot(c,vec3(0.2126,0.7152,0.0722)); }
       void main(){
+        if(style_mode>1.5){
+          vec2 px=gl_FragCoord.xy;
+          vec2 cid=floor(px/cell);
+          vec2 loc=px/cell-cid;
+          vec2 d=cell/resolution;
+          vec2 cuv=clamp((cid+0.5)*d,vec2(0.002),vec2(0.998));
+          vec2 o=d*0.3;
+          vec3 col=texture2D(source_video,cuv).rgb*0.4+(texture2D(source_video,cuv+vec2(o.x,0.0)).rgb+texture2D(source_video,cuv-vec2(o.x,0.0)).rgb+texture2D(source_video,cuv+vec2(0.0,o.y)).rgb+texture2D(source_video,cuv-vec2(0.0,o.y)).rgb)*0.15;
+          float l=dot(col,vec3(0.2126,0.7152,0.0722));
+          float tl=source_lum(cuv+vec2(-d.x,d.y)); float tp=source_lum(cuv+vec2(0.0,d.y)); float tr=source_lum(cuv+d);
+          float lf=source_lum(cuv-vec2(d.x,0.0)); float rt=source_lum(cuv+vec2(d.x,0.0));
+          float bl=source_lum(cuv-d); float bt=source_lum(cuv-vec2(0.0,d.y)); float br=source_lum(cuv+vec2(d.x,-d.y));
+          float gx=(tr+2.0*rt+br)-(tl+2.0*lf+bl);
+          float gy=(tl+2.0*tp+tr)-(bl+2.0*bt+br);
+          float mag=length(vec2(gx,gy));
+          float is_edge=(edge_amount>0.01&&mag>mix(1.7,0.4,edge_amount))?1.0:0.0;
+          float ang=mod(atan(gy,gx)+4.712389,3.14159265);
+          float bn=mod(floor(ang/0.785398+0.5),4.0);
+          vec2 dv=bn<0.5?vec2(1.0,0.0):(bn<1.5?vec2(0.7071,0.7071):(bn<2.5?vec2(0.0,1.0):vec2(-0.7071,0.7071)));
+          vec2 q=(loc-0.5)*vec2(1.0,2.0);
+          float emask=(1.0-smoothstep(0.13,0.2,abs(q.x*dv.y-q.y*dv.x)))*(1.0-smoothstep(0.85,1.0,abs(dot(q,dv))));
+          float n=glyph_count;
+          float idx=clamp(floor(l*(n-1.0)+(b4(cid)-0.5)*dither_amount*2.0+0.5),0.0,n-1.0);
+          float gmask=texture2D(atlas,vec2((idx+clamp(loc.x,0.04,0.96))/n,clamp(loc.y,0.03,0.97))).r;
+          float g=is_edge>0.5?emask:gmask;
+          vec3 ink=clamp(apply_theme(mix(vec3(l),col,color_boost),l)*(1.25+0.4*depth_amount),0.0,1.0);
+          float vg=1.0-0.2*smoothstep(0.35,0.85,length(uv-0.5));
+          gl_FragColor=vec4(clamp((vec3(0.012,0.02,0.016)+col*0.05+ink*g)*vg,0.0,1.0),1.0);
+          return;
+        }
         if(style_mode>0.5){
           float code_fraction=1.0-image_fraction;
           if(uv.y<code_fraction){ gl_FragColor=vec4(0.012,0.021,0.016,1.0); return; }
@@ -283,16 +326,16 @@
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
-      uniforms={ frame:gl.getUniformLocation(shader_program,'frame'), texel:gl.getUniformLocation(shader_program,'texel'), frame_texel:gl.getUniformLocation(shader_program,'frame_texel'), dot_pitch:gl.getUniformLocation(shader_program,'dot_pitch'), image_fraction:gl.getUniformLocation(shader_program,'image_fraction'), depth:gl.getUniformLocation(shader_program,'depth_amount'), color:gl.getUniformLocation(shader_program,'color_boost'), style:gl.getUniformLocation(shader_program,'style_mode'), resolution:gl.getUniformLocation(shader_program,'resolution'), source:gl.getUniformLocation(shader_program,'source_video'), theme:gl.getUniformLocation(shader_program,'theme'), shape:gl.getUniformLocation(shader_program,'shape') };
+      uniforms={ frame:gl.getUniformLocation(shader_program,'frame'), texel:gl.getUniformLocation(shader_program,'texel'), frame_texel:gl.getUniformLocation(shader_program,'frame_texel'), dot_pitch:gl.getUniformLocation(shader_program,'dot_pitch'), image_fraction:gl.getUniformLocation(shader_program,'image_fraction'), depth:gl.getUniformLocation(shader_program,'depth_amount'), color:gl.getUniformLocation(shader_program,'color_boost'), style:gl.getUniformLocation(shader_program,'style_mode'), resolution:gl.getUniformLocation(shader_program,'resolution'), source:gl.getUniformLocation(shader_program,'source_video'), theme:gl.getUniformLocation(shader_program,'theme'), shape:gl.getUniformLocation(shader_program,'shape'), atlas:gl.getUniformLocation(shader_program,'atlas'), glyph_count:gl.getUniformLocation(shader_program,'glyph_count'), cell:gl.getUniformLocation(shader_program,'cell'), edge_amount:gl.getUniformLocation(shader_program,'edge_amount'), dither_amount:gl.getUniformLocation(shader_program,'dither_amount') };
       shader_canvas.hidden=false;
-    } catch (error) { shader_canvas.hidden=true; reference_style=false; code_overlay.hidden=true; status.textContent='Shader unavailable; showing ASCII mode'; }
+    } catch (error) { shader_program=null; console.warn(error); shader_canvas.hidden=true; reference_style=false; code_overlay.hidden=true; status.textContent='Shader unavailable; showing ASCII mode'; }
   }
 
   function apply_shader() {
     if(!gl || !shader_program) return;
     gl.viewport(0,0,shader_canvas.width,shader_canvas.height);
     gl.useProgram(shader_program);
-    if (!reference_style) {
+    if (!reference_style && !gpu_ascii) {
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,texture);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,screen);
       gl.uniform1i(uniforms.frame,0);
@@ -300,13 +343,20 @@
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,video_texture);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source_canvas);
     gl.uniform1i(uniforms.source,1);
-    gl.uniform1f(uniforms.style,reference_style ? 1.0 : 0.0);
+    gl.uniform1f(uniforms.style,gpu_ascii ? 2.0 : (reference_style ? 1.0 : 0.0));
     gl.uniform2f(uniforms.resolution,shader_canvas.width,shader_canvas.height);
     gl.uniform2f(uniforms.texel,1.0/source_canvas.width,1.0/source_canvas.height);
     gl.uniform2f(uniforms.frame_texel,1.0/screen.width,1.0/screen.height);
     gl.uniform1f(uniforms.dot_pitch,8.0*preview_scale*(280/Number(density.value)));
     gl.uniform1f(uniforms.theme,Number(theme_select.value));
     gl.uniform1f(uniforms.shape,Number(document.querySelector('#shape').value));
+    if (gpu_ascii && atlas_tex) {
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D,atlas_tex); gl.uniform1i(uniforms.atlas,2);
+      const cw = Math.max(5, shader_canvas.width / (Number(density.value) * 0.5));
+      gl.uniform2f(uniforms.cell,cw,cw*2); gl.uniform1f(uniforms.glyph_count,chars.length);
+      gl.uniform1f(uniforms.edge_amount,Number(document.querySelector('#edges').value)/100);
+      gl.uniform1f(uniforms.dither_amount,Number(document.querySelector('#dither').value)/100);
+    }
     gl.uniform1f(uniforms.image_fraction,reference_image_fraction);
     gl.uniform1f(uniforms.depth,Number(depth.value)/100);
     gl.uniform1f(uniforms.color,Number(color.value)/100);
@@ -599,7 +649,7 @@
       last_frame = video.currentTime;
       source_ctx.drawImage(video, 0, 0, source_canvas.width, source_canvas.height);
       document.querySelector('#color_value').textContent = String(color.value) + '%';
-      if (!reference_style) render_ascii_frame();
+      if (!reference_style && !gpu_ascii) render_ascii_frame();
       apply_shader();
       update_code_overlay();
       if (quick_recorder && quick_recorder.state === 'recording') update_live_record_frame();
@@ -609,7 +659,7 @@
       if (frame_cost > 20 && !busy) {
         if (++slow_frames > 60) {
           slow_frames = 0; frame_cost = 0;
-          if (reference_style && preview_cap > 480) { preview_cap = Math.round(preview_cap * 0.85); setup_grid(); }
+          if ((reference_style || gpu_ascii) && preview_cap > 480) { preview_cap = Math.round(preview_cap * 0.85); setup_grid(); }
           else if (!reference_style && ascii_cap > 80) { ascii_cap = Math.max(80, ascii_cap - 20); setup_grid(); }
         }
       } else slow_frames = 0;
@@ -628,6 +678,7 @@
   });
   depth.addEventListener('input', () => { last_frame = -1; document.querySelector('#depth_value').textContent = `${depth.value}%`; });
   document.querySelector('#style_toggle').addEventListener('click', event => {
+    gpu_ascii = false; document.querySelector('#gpu_toggle').textContent = 'GPU ASCII';
     reference_style = !reference_style;
     code_overlay.hidden = !reference_style;
     setup_grid();
@@ -639,6 +690,31 @@
   theme_select.addEventListener('change', () => { last_frame = -1; });
   document.querySelector('#shape').addEventListener('change', () => { last_frame = -1; });
 
+  function build_atlas() {
+    if (!gl || !chars) return;
+    const n = chars.length, aw = 16, ah = 32, c = document.createElement('canvas');
+    c.width = n * aw; c.height = ah;
+    const x = c.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, c.width, ah);
+    x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = 'bold ' + Math.round(ah * 0.78) + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    [...chars].forEach((ch, i) => x.fillText(ch, i * aw + aw / 2, ah / 2 + 1, aw * 0.95));
+    if (!atlas_tex) atlas_tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, atlas_tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
+  function set_gpu(on) {
+    gpu_ascii = !!(on && gl && shader_program);
+    if (gpu_ascii) { reference_style = false; code_overlay.hidden = true; build_atlas(); }
+    document.querySelector('#gpu_toggle').textContent = gpu_ascii ? 'GPU ASCII ✓' : 'GPU ASCII';
+    document.querySelector('#style_toggle').textContent = reference_style ? 'Reference dots' : 'ASCII text';
+    document.querySelector('#save').disabled = gpu_ascii || reference_style || video.readyState < 2;
+    setup_grid(); last_frame = -1;
+  }
+  document.querySelector('#gpu_toggle').addEventListener('click', () => set_gpu(!gpu_ascii));
+  ['#edges', '#dither'].forEach(id => document.querySelector(id).addEventListener('input', () => { last_frame = -1; }));
   const stop_webcam = () => { if (video.srcObject) { video.srcObject.getTracks().forEach(t => t.stop()); video.srcObject = null; } };
   document.querySelector('#webcam').addEventListener('click', async () => {
     try {
@@ -702,13 +778,14 @@
   video.addEventListener('loadedmetadata', () => { setup_grid(); status.textContent = `${video.videoWidth} × ${video.videoHeight}`; });
   video.addEventListener('loadeddata', () => {
     status.textContent = `${video.videoWidth} × ${video.videoHeight} · ready`;
-    document.querySelector('#save').disabled = reference_style;
+    document.querySelector('#save').disabled = reference_style || gpu_ascii;
     video.play().then(() => { document.querySelector('#toggle').textContent = 'Pause'; }).catch(() => { status.textContent = 'Press Play for video and audio'; });
   });
   video.addEventListener('error', () => { status.textContent = 'Choose the MP4 with Video file'; });
   status.textContent = 'Choose a video to begin';
   init_shader();
   setup_grid();
+  set_gpu(true);
   document.querySelector('#style_toggle').textContent = reference_style ? 'Reference dots' : 'ASCII text';
   draw();
 })();
