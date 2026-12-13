@@ -520,8 +520,8 @@
         setTimeout(() => URL.revokeObjectURL(url), 60000);
         if (quick_stream) quick_stream.getTracks().forEach(track => track.stop());
         video.loop = was_looping;
-        video.pause();
-        document.querySelector('#toggle').textContent = 'Play';
+        video.currentTime = 0;
+        video.play().then(() => { document.querySelector('#toggle').textContent = 'Pause'; }).catch(() => { document.querySelector('#toggle').textContent = 'Play'; });
         controls.forEach(control => { control.disabled = false; });
         quick_button.disabled = false;
         quick_button.textContent = 'Quick full-clip download';
@@ -882,7 +882,8 @@
       locked.forEach(el => { el.disabled = false; });
       document.querySelector('#save').disabled = reference_style || gpu_ascii;
       hq_button.textContent = saved.label;
-      if (!saved.paused) video.play().catch(() => {});
+      if (!saved.paused) video.play().then(() => { document.querySelector('#toggle').textContent = 'Pause'; }).catch(() => { document.querySelector('#toggle').textContent = 'Play'; });
+      else document.querySelector('#toggle').textContent = 'Play';
     }
   }
   hq_button.addEventListener('click', fast_export);
