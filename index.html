@@ -348,11 +348,11 @@
       gl.uniform1i(uniforms.frame,0);
     }
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,video_texture);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source_canvas);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,hq_exporting ? video : source_canvas);
     gl.uniform1i(uniforms.source,1);
     gl.uniform1f(uniforms.style,gpu_ascii ? 2.0 : (reference_style ? 1.0 : 0.0));
     gl.uniform2f(uniforms.resolution,shader_canvas.width,shader_canvas.height);
-    gl.uniform2f(uniforms.texel,1.0/source_canvas.width,1.0/source_canvas.height);
+    gl.uniform2f(uniforms.texel,1.0/(hq_exporting ? video.videoWidth : source_canvas.width),1.0/(hq_exporting ? video.videoHeight : source_canvas.height));
     gl.uniform2f(uniforms.frame_texel,1.0/screen.width,1.0/screen.height);
     gl.uniform1f(uniforms.dot_pitch,8.0*preview_scale*(280/Number(density.value)));
     gl.uniform1f(uniforms.theme,Number(theme_select.value));
@@ -773,7 +773,6 @@
   }
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   function render_now() {
-    source_ctx.drawImage(video, 0, 0, source_canvas.width, source_canvas.height);
     if (!reference_style && !gpu_ascii) render_ascii_frame();
     apply_shader(); update_code_overlay();
   }
@@ -811,7 +810,8 @@
     try {
       video.pause(); video.loop = false; preview_cap = cap; setup_grid();
       const base_gl = !!(gl && shader_program && !shader_canvas.hidden), base = base_gl ? shader_canvas : screen;
-      const crop = base_gl && reference_style && !include_code.checked;
+      if (base_gl) { shader_canvas.width = (shader_canvas.width & ~1) || 2; shader_canvas.height = (shader_canvas.height & ~1) || 2; }
+      const crop = base_gl && reference_style && !include_code.checked, direct = base_gl && !crop && !(reference_style && include_code.checked);
       const sw = base.width, sh = crop ? Math.round(video.videoHeight * preview_scale) : base.height, W = sw & ~1, H = sh & ~1;
       let audio = null;
       if (window.AudioEncoder && window.AudioData && file) {
@@ -829,7 +829,7 @@
         ['vp9', ['vp09.00.40.08', 'vp09.00.10.08']],
         ['av1', ['av01.0.08M.08', 'av01.0.04M.08']]
       ];
-      outer: for (const [kind, codecs] of tries) for (const codec of codecs) for (const hw of [undefined, 'prefer-software', 'prefer-hardware']) for (const lat of ['quality', undefined]) {
+      outer: for (const [kind, codecs] of tries) for (const codec of codecs) for (const hw of ['prefer-hardware', undefined, 'prefer-software']) for (const lat of ['quality', undefined]) {
         const c = { codec, width: W, height: H, bitrate, framerate: fps };
         if (kind === 'avc') c.avc = { format: 'avc' };
         if (hw) c.hardwareAcceleration = hw;
@@ -862,9 +862,13 @@
         if (enc_error) throw enc_error;
         await seek_to(Math.min(duration - 0.001, (i + 0.5) / fps));
         render_now();
-        ectx.drawImage(base, 0, 0, sw, sh, 0, 0, W, H);
-        if (reference_style && base_gl && include_code.checked) draw_code_panel(ectx, W, H, video.currentTime);
-        const frame = new VideoFrame(enc_canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
+        let src = base;
+        if (!direct) {
+          ectx.drawImage(base, 0, 0, sw, sh, 0, 0, W, H);
+          if (reference_style && base_gl && include_code.checked) draw_code_panel(ectx, W, H, video.currentTime);
+          src = enc_canvas;
+        }
+        const frame = new VideoFrame(src, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
         encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 }); frame.close();
         if (audio) await feed_audio((i + 1) / fps);
         while (encoder.encodeQueueSize > 6) await sleep(2);
